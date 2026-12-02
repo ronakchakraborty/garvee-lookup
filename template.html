@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Garvee Lookup</title>
+<style>
+:root{--bg:#fbfbf8;--card:#fff;--text:#111;--muted:#5b5c66;--line:#dcdce0;--accent:#c8006e;--go:#255137;--warn:#7d0101;--warnbg:#fbe3ef}
+@media (prefers-color-scheme:dark){:root{--bg:#131316;--card:#1d1d21;--text:#fff;--muted:#a0a0ab;--line:#3f3f46;--accent:#fc66b9;--go:#b9cf3e;--warn:#ffd0e6;--warnbg:#4a1230}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 4px}
+.hint{color:var(--muted);font-size:14px;margin:0 0 12px}
+.row{display:flex;gap:8px}
+input{flex:1;min-width:0;font:inherit;font-size:20px;padding:14px;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--text);text-transform:uppercase}
+input:focus{outline:none;border-color:var(--accent)}
+button,a.btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 16px;cursor:pointer;text-decoration:none;text-align:center;display:block}
+.cam{background:var(--card);color:var(--text);border:2px solid var(--line)}
+.primary{background:var(--go);color:var(--bg);font-size:19px;padding:18px}
+button.second,a.btn.second{background:var(--card);color:var(--text);border:2px solid var(--line)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;display:grid;gap:12px}
+.card img{width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#fff}
+.code{font-family:ui-monospace,Consolas,monospace;color:var(--accent);font-weight:700}
+.title{font-size:18px;font-weight:600}
+.msg{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:14px;margin-top:14px;font-weight:600}
+.pick{display:grid;gap:8px;margin-top:14px}
+.pick button{background:var(--card);color:var(--text);border:1px solid var(--line);text-align:left;font-weight:400}
+.pick b{color:var(--accent);font-family:ui-monospace,Consolas,monospace}
+video{width:100%;border-radius:12px;margin-top:12px;background:#000}
+.foot{color:var(--muted);font-size:12px;margin-top:20px;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Garvee Lookup</h1>
+  <p class="hint">Scan or type the sticker code that starts with P, like <span class="code">PHK_35HUBVU7</span>. The last 4 or 5 characters are enough.</p>
+  <div class="row">
+    <input id="q" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" placeholder="Sticker code" aria-label="Sticker code">
+    <button class="cam" id="cam" hidden aria-label="Scan with camera">Scan</button>
+  </div>
+  <video id="video" hidden playsinline muted></video>
+  <div id="out"><p class="hint" style="margin-top:14px">Loading catalog…</p></div>
+  <p class="foot">__COUNT__ Garvee codes · catalog pulled __DATE__ · Garvee's price and photos are theirs, not Amazon's</p>
+</main>
+
+<script>
+/* Data: gzip + base64 of lines "CODE<TAB>title<TAB>image<TAB>handle". Built by build.py. */
+const DATA_B64 = "__DATA__";
+const IMG_PREFIX = "__IMG_PREFIX__";
+const CODE_RE = /^P[A-Z]{2}_[0-9A-Z]{6,9}/;
+let CAT = null, KEYS = [];
+
+const $ = id => document.getElementById(id);
+const out = $("out"), q = $("q");
+
+async function load() {
+  const bin = Uint8Array.from(atob(DATA_B64), c => c.charCodeAt(0));
+  const text = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  CAT = new Map();
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    const [code, title, img, handle] = line.split("\t");
+    if (!CAT.has(code)) CAT.set(code, []);
+    CAT.get(code).push({ title, img: img ? (img.startsWith("http") ? img : IMG_PREFIX + img) : "", handle });
+  }
+  KEYS = [...CAT.keys()];
+  out.textContent = "";
+  if (q.value) run();
+}
+
+/* Turn whatever was scanned or typed into a clean value. */
+function clean(v) {
+  v = (v || "").trim().toUpperCase().replace(/\s+/g, "");
+  const m = v.match(/^(P[A-Z]{2})[-_ ]?([0-9A-Z]{6,9})/);   // PHK35HUBVU7 or PHK-35HUBVU7 -> PHK_35HUBVU7
+  if (m && !/^PO\d/.test(v)) return m[1] + "_" + m[2] + v.slice(m[0].length);
+  return v;
+}
+
+/* Say what a wrong label is, so the processor knows to look for the other sticker. */
+function wrongLabel(v) {
+  if (/^1Z[0-9A-Z]{10,}/.test(v)) return "That's the UPS label. Look for the sticker code that starts with P.";
+  if (/^PO\d{6,}/.test(v)) return "That's a PO number, which Garvee's site can't look up. Look for the sticker code like PHK_… or PPG_….";
+  if (/^420\d{5}/.test(v) || /^\d{15,}$/.test(v) || v.startsWith("[)>")) return "That's a shipping label. Look for the sticker code that starts with P.";
+  if (/^BW-?\d/.test(v)) return "That's our pallet label. Look for the sticker code that starts with P.";
+  return "";
+}
+
+function el(tag, props, ...kids) {
+  const e = Object.assign(document.createElement(tag), props || {});
+  for (const k of kids) e.append(k);
+  return e;
+}
+function link(text, href, cls) { return el("a", { className: "btn " + cls, href, target: "_blank", rel: "noopener", textContent: text }); }
+const amazon = s => "https://www.amazon.com/s?k=" + encodeURIComponent(s);
+const garveeSearch = s => "https://www.garvee.com/search?q=" + encodeURIComponent(s);
+/* Amazon search works better on a shorter query than Garvee's full title. */
+const shortTitle = t => t.split(/\s+/).slice(0, 12).join(" ");
+
+function showProduct(code, p) {
+  const card = el("div", { className: "card" });
+  if (p.img) card.append(el("img", { src: p.img + "?width=600", alt: "", referrerPolicy: "no-referrer" }));
+  card.append(el("div", { className: "code", textContent: code }));
+  card.append(el("div", { className: "title", textContent: p.title || "(no title)" }));
+  card.append(link("Search Amazon for this", amazon(shortTitle(p.title)), "primary"));
+  const copy = el("button", { className: "second", textContent: "Copy title" });
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(p.title); copy.textContent = "Copied"; } catch { copy.textContent = "Couldn't copy"; } };
+  card.append(copy);
+  card.append(link("Open on garvee.com", "https://www.garvee.com/products/" + p.handle, "second"));
+  out.append(card);
+}
+
+function showMissing(v, why) {
+  out.append(el("div", { className: "msg", textContent: why }));
+  const card = el("div", { className: "card" });
+  card.append(link("Search garvee.com for " + v, garveeSearch(v), "second"));
+  card.append(link("Search Amazon for " + v, amazon(v), "second"));
+  out.append(card);
+}
+
+function run() {
+  if (!CAT) return;
+  out.textContent = "";
+  const v = clean(q.value);
+  if (!v) return;
+  const wrong = wrongLabel(v);
+  if (wrong) { out.append(el("div", { className: "msg", textContent: wrong })); return; }
+
+  const m = v.match(CODE_RE);
+  if (m) {                                   // full code, maybe with a _A / _B variant suffix
+    const hits = CAT.get(m[0]);
+    if (hits) { hits.forEach(p => showProduct(m[0], p)); return; }
+    showMissing(v, "Garvee doesn't list " + m[0] + " any more. Try the buttons below, or check the box.");
+    return;
+  }
+  if (v.length < 4) { out.append(el("p", { className: "hint", textContent: "Keep typing: at least 4 characters." })); return; }
+
+  const tail = KEYS.filter(k => k.endsWith(v));              // "BVU7" -> PHK_35HUBVU7
+  const found = (tail.length ? tail : KEYS.filter(k => k.includes(v))).slice(0, 8);
+  if (found.length === 1) { CAT.get(found[0]).forEach(p => showProduct(found[0], p)); return; }
+  if (!found.length) { showMissing(v, "No sticker code matches " + v + "."); return; }
+  const pick = el("div", { className: "pick" });
+  for (const k of found) {
+    const b = el("button", {}, el("b", { textContent: k }), " " + (CAT.get(k)[0].title || "").slice(0, 70));
+    b.onclick = () => { q.value = k; run(); };
+    pick.append(b);
+  }
+  out.append(el("p", { className: "hint", style: "margin-top:14px", textContent: "More than one match. Pick yours:" }), pick);
+}
+
+let timer;
+q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 200); });
+q.addEventListener("keydown", e => { if (e.key === "Enter") { clearTimeout(timer); run(); q.select(); } });
+
+/* Camera scanning: only where the browser has a built-in barcode reader and the page is on https. */
+const cam = $("cam"), video = $("video");
+let stream = null;
+function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.hidden = true; cam.textContent = "Scan"; }
+if ("BarcodeDetector" in window && window.isSecureContext && navigator.mediaDevices) {
+  cam.hidden = false;
+  cam.onclick = async () => {
+    if (stream) return stopCam();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      video.srcObject = stream; video.hidden = false; await video.play(); cam.textContent = "Stop";
+      const det = new BarcodeDetector();
+      const tick = async () => {
+        if (!stream) return;
+        try {
+          const codes = await det.detect(video);
+          const hit = codes.map(c => clean(c.rawValue)).find(c => CODE_RE.test(c)) || (codes[0] && clean(codes[0].rawValue));
+          if (hit) { q.value = hit; stopCam(); run(); return; }
+        } catch {}
+        setTimeout(tick, 250);
+      };
+      tick();
+    } catch { stopCam(); out.textContent = ""; out.append(el("div", { className: "msg", textContent: "Couldn't open the camera. Type the code instead." })); }
+  };
+}
+
+/* A link can carry a code: ?q=PHK_35HUBVU7 */
+try { const pre = new URLSearchParams(location.search).get("q"); if (pre) q.value = pre; } catch {}
+
+load().catch(() => { out.textContent = ""; out.append(el("div", { className: "msg", textContent: "This browser couldn't load the catalog. Try Chrome, or update the phone's browser." })); });
+q.focus();
+</script>
+</body>
+</html>
