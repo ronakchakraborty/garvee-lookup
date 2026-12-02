@@ -67,7 +67,7 @@ async function load() {
     CAT.get(code).push({ title, img: img ? (img.startsWith("http") ? img : IMG_PREFIX + img) : "", handle });
   }
   KEYS = [...CAT.keys()];
-  out.textContent = "";
+  if (cam.textContent !== "Stop") out.textContent = "";      // keep the camera prompt if a scan is under way
   if (q.value) run();
 }
 
@@ -154,34 +154,73 @@ let timer;
 q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 200); });
 q.addEventListener("keydown", e => { if (e.key === "Enter") { clearTimeout(timer); run(); q.select(); } });
 
-/* Camera scanning: only where the browser has a built-in barcode reader and the page is on https. */
+/* Camera scanning. Uses the phone's built-in barcode reader where there is one (Android Chrome)
+   and otherwise loads the ZXing library from this site (iPhone, any browser). Needs https. */
 const cam = $("cam"), video = $("video");
-let stream = null;
-function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.hidden = true; cam.textContent = "Scan"; }
-if ("BarcodeDetector" in window && window.isSecureContext && navigator.mediaDevices) {
-  cam.hidden = false;
-  cam.onclick = async () => {
-    if (stream) return stopCam();
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-      video.srcObject = stream; video.hidden = false; await video.play(); cam.textContent = "Stop";
-      const det = new BarcodeDetector();
-      const tick = async () => {
-        if (!stream) return;
-        try {
-          const codes = await det.detect(video);
-          const hit = codes.map(c => clean(c.rawValue)).find(c => CODE_RE.test(c)) || (codes[0] && clean(codes[0].rawValue));
-          if (hit) { q.value = hit; stopCam(); run(); return; }
-        } catch {}
-        setTimeout(tick, 250);
-      };
-      tick();
-    } catch { stopCam(); out.textContent = ""; out.append(el("div", { className: "msg", textContent: "Couldn't open the camera. Type the code instead." })); }
-  };
+let stopScan = null, lastOther = "";
+function stopCam() {
+  if (stopScan) { try { stopScan(); } catch {} }
+  stopScan = null; video.hidden = true; video.srcObject = null; cam.textContent = "Scan";
+}
+function say(text) { out.textContent = ""; out.append(el("div", { className: "msg", textContent: text })); }
+
+/* A barcode was read. A sticker code ends the scan. Anything else says what it is and scanning carries on. */
+function onRead(raw) {
+  const v = clean(raw);
+  if (CODE_RE.test(v)) { q.value = v; stopCam(); run(); return true; }
+  if (v && v !== lastOther) {
+    lastOther = v;
+    say(wrongLabel(v) || "Read " + v.slice(0, 30) + ", which isn't a sticker code. Point at the sticker that starts with P.");
+  }
+  return false;
 }
 
+async function startNative() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  let on = true;
+  stopScan = () => { on = false; stream.getTracks().forEach(t => t.stop()); };
+  video.srcObject = stream; await video.play();
+  const det = new BarcodeDetector();
+  (async function tick() {
+    if (!on) return;
+    try { for (const c of await det.detect(video)) if (onRead(c.rawValue)) return; } catch {}
+    setTimeout(tick, 250);
+  })();
+}
+
+function loadZXing() {
+  return new Promise((ok, fail) => {
+    if (window.ZXingBrowser) return ok();
+    const s = el("script", { src: "vendor/zxing-browser.min.js" });
+    s.onload = ok; s.onerror = fail; document.head.append(s);
+  });
+}
+async function startZXing() {
+  await loadZXing();
+  const reader = new ZXingBrowser.BrowserMultiFormatReader();
+  const controls = await reader.decodeFromConstraints({ video: { facingMode: "environment" } }, video, (result, err, c) => {
+    if (result) { stopScan = () => c.stop(); onRead(result.getText()); }
+  });
+  if (cam.textContent === "Stop") stopScan = () => controls.stop(); else controls.stop();   // already found one
+}
+
+async function startCam() {
+  if (stopScan || cam.textContent === "Stop") return stopCam();
+  lastOther = ""; cam.textContent = "Stop"; video.hidden = false;
+  say("Point the camera at the sticker code.");
+  try { await ("BarcodeDetector" in window ? startNative() : startZXing()); }
+  catch { stopCam(); say("Couldn't open the camera. Allow camera access for this site, or type the code."); }
+}
+if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  cam.hidden = false;
+  cam.onclick = startCam;
+}
 /* A link can carry a code: ?q=PHK_35HUBVU7 */
-try { const pre = new URLSearchParams(location.search).get("q"); if (pre) q.value = pre; } catch {}
+try {
+  const params = new URLSearchParams(location.search);
+  if (params.get("q")) q.value = params.get("q");
+  if (params.get("scan") && !cam.hidden) startCam();          // ?scan=1 opens the camera straight away
+} catch {}
 
 load().catch(() => { out.textContent = ""; out.append(el("div", { className: "msg", textContent: "This browser couldn't load the catalog. Try Chrome, or update the phone's browser." })); });
 q.focus();
