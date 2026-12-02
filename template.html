@@ -17,7 +17,9 @@ h1{font-size:20px;margin:0 0 4px}
 input{flex:1;min-width:0;font:inherit;font-size:20px;padding:14px;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--text);text-transform:uppercase}
 input:focus{outline:none;border-color:var(--accent)}
 button,a.btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 16px;cursor:pointer;text-decoration:none;text-align:center;display:block}
-.cam{background:var(--card);color:var(--text);border:2px solid var(--line)}
+.cam{background:var(--card);color:var(--text);border:2px solid var(--line);padding:0;width:60px;flex:none;display:grid;place-items:center}
+.cam svg{width:30px;height:30px}
+.cam[data-on="1"]{border-color:var(--accent);color:var(--accent)}
 .primary{background:var(--go);color:var(--bg);font-size:19px;padding:18px}
 button.second,a.btn.second{background:var(--card);color:var(--text);border:2px solid var(--line)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;display:grid;gap:12px}
@@ -39,7 +41,7 @@ video{width:100%;border-radius:12px;margin-top:12px;background:#000}
   <p class="hint">Scan or type the sticker code that starts with P, like <span class="code">PHK_35HUBVU7</span>. The last 4 or 5 characters are enough.</p>
   <div class="row">
     <input id="q" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" placeholder="Sticker code" aria-label="Sticker code">
-    <button class="cam" id="cam" hidden aria-label="Scan with camera">Scan</button>
+    <button class="cam" id="cam" hidden aria-label="Scan barcode with camera"></button>
   </div>
   <video id="video" hidden playsinline muted></video>
   <div id="out"><p class="hint" style="margin-top:14px">Loading catalog…</p></div>
@@ -67,7 +69,7 @@ async function load() {
     CAT.get(code).push({ title, img: img ? (img.startsWith("http") ? img : IMG_PREFIX + img) : "", handle });
   }
   KEYS = [...CAT.keys()];
-  if (cam.textContent !== "Stop") out.textContent = "";      // keep the camera prompt if a scan is under way
+  if (!scanning()) out.textContent = "";      // keep the camera prompt if a scan is under way
   if (q.value) run();
 }
 
@@ -158,9 +160,19 @@ q.addEventListener("keydown", e => { if (e.key === "Enter") { clearTimeout(timer
    and otherwise loads the ZXing library from this site (iPhone, any browser). Needs https. */
 const cam = $("cam"), video = $("video");
 let stopScan = null, lastOther = "";
+/* Button icons: a barcode inside a viewfinder, and an X while the camera is open. */
+const ICON_SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7.5 8v8M10.5 8v8" stroke-width="1.5"/><path d="M13.5 8v8" stroke-width="2.5"/><path d="M16.5 8v8" stroke-width="1.5"/></svg>';
+const ICON_STOP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const scanning = () => cam.dataset.on === "1";
+function setCam(on) {
+  cam.dataset.on = on ? "1" : "";
+  cam.innerHTML = on ? ICON_STOP : ICON_SCAN;
+  cam.setAttribute("aria-label", on ? "Close camera" : "Scan barcode with camera");
+}
+setCam(false);
 function stopCam() {
   if (stopScan) { try { stopScan(); } catch {} }
-  stopScan = null; video.hidden = true; video.srcObject = null; cam.textContent = "Scan";
+  stopScan = null; video.hidden = true; video.srcObject = null; setCam(false);
 }
 function say(text) { out.textContent = ""; out.append(el("div", { className: "msg", textContent: text })); }
 
@@ -201,12 +213,12 @@ async function startZXing() {
   const controls = await reader.decodeFromConstraints({ video: { facingMode: "environment" } }, video, (result, err, c) => {
     if (result) { stopScan = () => c.stop(); onRead(result.getText()); }
   });
-  if (cam.textContent === "Stop") stopScan = () => controls.stop(); else controls.stop();   // already found one
+  if (scanning()) stopScan = () => controls.stop(); else controls.stop();   // already found one
 }
 
 async function startCam() {
-  if (stopScan || cam.textContent === "Stop") return stopCam();
-  lastOther = ""; cam.textContent = "Stop"; video.hidden = false;
+  if (stopScan || scanning()) return stopCam();
+  lastOther = ""; setCam(true); video.hidden = false;
   say("Point the camera at the sticker code.");
   try { await ("BarcodeDetector" in window ? startNative() : startZXing()); }
   catch { stopCam(); say("Couldn't open the camera. Allow camera access for this site, or type the code."); }
