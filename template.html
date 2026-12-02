@@ -30,7 +30,10 @@ button.second,a.btn.second{background:var(--card);color:var(--text);border:2px s
 .pick{display:grid;gap:8px;margin-top:14px}
 .pick button{background:var(--card);color:var(--text);border:1px solid var(--line);text-align:left;font-weight:400}
 .pick b{color:var(--accent);font-family:ui-monospace,Consolas,monospace}
-video{width:100%;border-radius:12px;margin-top:12px;background:#000}
+video{width:100%;max-height:42vh;object-fit:cover;border-radius:12px;margin-top:8px;background:#000;display:block}
+.scanmsg{margin:12px 0 0;padding:10px 12px;border-radius:10px;border:2px solid var(--accent);font-weight:600;font-size:15px}
+.scanmsg::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:8px;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.2}}
 .foot{color:var(--muted);font-size:12px;margin-top:20px;text-align:center}
 [hidden]{display:none!important}
 </style>
@@ -43,6 +46,7 @@ video{width:100%;border-radius:12px;margin-top:12px;background:#000}
     <input id="q" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" placeholder="Sticker code" aria-label="Sticker code">
     <button class="cam" id="cam" hidden aria-label="Scan barcode with camera"></button>
   </div>
+  <p class="scanmsg" id="scanmsg" hidden role="status"></p>
   <video id="video" hidden playsinline muted></video>
   <div id="out"><p class="hint" style="margin-top:14px">Loading catalog…</p></div>
   <p class="foot">__COUNT__ Garvee codes · catalog pulled __DATE__ · Garvee's price and photos are theirs, not Amazon's</p>
@@ -158,7 +162,10 @@ q.addEventListener("keydown", e => { if (e.key === "Enter") { clearTimeout(timer
 
 /* Camera scanning. Uses the phone's built-in barcode reader where there is one (Android Chrome)
    and otherwise loads the ZXing library from this site (iPhone, any browser). Needs https. */
-const cam = $("cam"), video = $("video");
+const cam = $("cam"), video = $("video"), scanmsg = $("scanmsg");
+/* Ask for a sharp picture: dense barcodes do not decode at the default 640x480. */
+const CAMERA = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } };
+const LOOKING = "Camera on. Fit the whole barcode in the picture, about a hand away.";
 let stopScan = null, lastOther = "";
 /* Button icons: a barcode inside a viewfinder, and an X while the camera is open. */
 const ICON_SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7.5 8v8M10.5 8v8" stroke-width="1.5"/><path d="M13.5 8v8" stroke-width="2.5"/><path d="M16.5 8v8" stroke-width="1.5"/></svg>';
@@ -172,7 +179,7 @@ function setCam(on) {
 setCam(false);
 function stopCam() {
   if (stopScan) { try { stopScan(); } catch {} }
-  stopScan = null; video.hidden = true; video.srcObject = null; setCam(false);
+  stopScan = null; video.hidden = true; video.srcObject = null; scanmsg.hidden = true; setCam(false);
 }
 function say(text) { out.textContent = ""; out.append(el("div", { className: "msg", textContent: text })); }
 
@@ -182,13 +189,13 @@ function onRead(raw) {
   if (CODE_RE.test(v)) { q.value = v; stopCam(); run(); return true; }
   if (v && v !== lastOther) {
     lastOther = v;
-    say(wrongLabel(v) || "Read " + v.slice(0, 30) + ", which isn't a sticker code. Point at the sticker that starts with P.");
+    scanmsg.textContent = (wrongLabel(v) || "Read " + v.slice(0, 30) + ". That isn't a Garvee sticker code.") + " Still scanning.";
   }
   return false;
 }
 
 async function startNative() {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  const stream = await navigator.mediaDevices.getUserMedia(CAMERA);
   let on = true;
   stopScan = () => { on = false; stream.getTracks().forEach(t => t.stop()); };
   video.srcObject = stream; await video.play();
@@ -209,8 +216,8 @@ function loadZXing() {
 }
 async function startZXing() {
   await loadZXing();
-  const reader = new ZXingBrowser.BrowserMultiFormatReader();
-  const controls = await reader.decodeFromConstraints({ video: { facingMode: "environment" } }, video, (result, err, c) => {
+  const reader = new ZXingBrowser.BrowserMultiFormatReader(new Map([[3, true]]), { delayBetweenScanAttempts: 150 });   // 3 = try harder
+  const controls = await reader.decodeFromConstraints(CAMERA, video, (result, err, c) => {
     if (result) { stopScan = () => c.stop(); onRead(result.getText()); }
   });
   if (scanning()) stopScan = () => controls.stop(); else controls.stop();   // already found one
@@ -219,7 +226,7 @@ async function startZXing() {
 async function startCam() {
   if (stopScan || scanning()) return stopCam();
   lastOther = ""; setCam(true); video.hidden = false;
-  say("Point the camera at the sticker code.");
+  out.textContent = ""; scanmsg.textContent = LOOKING; scanmsg.hidden = false;
   try { await ("BarcodeDetector" in window ? startNative() : startZXing()); }
   catch { stopCam(); say("Couldn't open the camera. Allow camera access for this site, or type the code."); }
 }
