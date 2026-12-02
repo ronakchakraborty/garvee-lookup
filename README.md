@@ -26,11 +26,12 @@ To refresh the page: `python -I build.py`, then commit and push `index.html`.
 | `data/garvee-catalog.csv` | 43,300 | `sku_no`, `garvee_title`, `photo_url`, `garvee_page` |
 | `data/garvee-catalog-sample-500.csv` | 500 | Same columns. A random sample of the full file (fixed seed). |
 | `data/garvee-catalog-sample-500-detailed.csv` | 500 | The sample plus price, list price, UPC, vendor, product type, variants, image list and description. |
+| `data/garvee-catalog-detailed.csv` | 43,300 | Every row plus the same detail fields, with up to 5 photos and 300 characters of description per product. 41,291 live (all priced, 34,452 with a UPC, 25,445 in stock); 2,009 no longer on Garvee's site. |
 
 Where it comes from:
 
 - **Sitemaps** (`sitemap_products_*.xml`): 45,291 products. Each entry has the product URL, a title and one photo. The SKU is read from the end of the URL, which Garvee writes several ways (`-phk-35hubvu7`, `-phk_35hubvu7`, or followed by extra words).
-- **Per-product data** (`/products/<handle>.js`): price, list price, UPC, vendor, variants, all images, description. This is one request per product, so the full catalog takes about 12 hours at one request a second. Only the 500-row sample has it so far.
+- **Per-product data** (`/products/<handle>.js`): price, list price, UPC, vendor, variants, all images, description. Pulled for the whole catalog on Dec 2, 2026 with `pull_details_full.py` (about 2.5 hours).
 
 Known gaps:
 
