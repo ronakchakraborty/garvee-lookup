@@ -41,9 +41,9 @@ video{width:100%;max-height:42vh;object-fit:cover;border-radius:12px;margin-top:
 <body>
 <main>
   <h1>Garvee Lookup</h1>
-  <p class="hint">Scan or type the sticker code that starts with P, like <span class="code">PHK_35HUBVU7</span>. The last 4 or 5 characters are enough.</p>
+  <p class="hint">Scan or type the <b>SKU NO.</b> printed on the box, like <span class="code">PHK_35HUBVU7</span>. The last 4 or 5 characters are enough.</p>
   <div class="row">
-    <input id="q" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" placeholder="Sticker code" aria-label="Sticker code">
+    <input id="q" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" placeholder="SKU NO." aria-label="SKU number from the box">
     <button class="cam" id="cam" hidden aria-label="Scan barcode with camera"></button>
   </div>
   <p class="scanmsg" id="scanmsg" hidden role="status"></p>
@@ -87,10 +87,10 @@ function clean(v) {
 
 /* Say what a wrong label is, so the processor knows to look for the other sticker. */
 function wrongLabel(v) {
-  if (/^1Z[0-9A-Z]{10,}/.test(v)) return "That's the UPS label. Look for the sticker code that starts with P.";
-  if (/^PO\d{6,}/.test(v)) return "That's a PO number, which Garvee's site can't look up. Look for the sticker code like PHK_… or PPG_….";
-  if (/^420\d{5}/.test(v) || /^\d{15,}$/.test(v) || v.startsWith("[)>")) return "That's a shipping label. Look for the sticker code that starts with P.";
-  if (/^BW-?\d/.test(v)) return "That's our pallet label. Look for the sticker code that starts with P.";
+  if (/^1Z[0-9A-Z]{10,}/.test(v)) return "That's the UPS label. Look for the SKU NO. on the box. It starts with P.";
+  if (/^PO\d{6,}/.test(v)) return "That's the PO number. The SKU NO. is the other barcode on the same white label.";
+  if (/^420\d{5}/.test(v) || /^\d{15,}$/.test(v) || v.startsWith("[)>")) return "That's a shipping label. Look for the SKU NO. on the box. It starts with P.";
+  if (/^BW-?\d/.test(v)) return "That's our pallet label. Look for the SKU NO. on the box. It starts with P.";
   return "";
 }
 
@@ -146,7 +146,7 @@ function run() {
   const tail = KEYS.filter(k => k.endsWith(v));              // "BVU7" -> PHK_35HUBVU7
   const found = (tail.length ? tail : KEYS.filter(k => k.includes(v))).slice(0, 8);
   if (found.length === 1) { CAT.get(found[0]).forEach(p => showProduct(found[0], p)); return; }
-  if (!found.length) { showMissing(v, "No sticker code matches " + v + "."); return; }
+  if (!found.length) { showMissing(v, "No SKU NO. matches " + v + "."); return; }
   const pick = el("div", { className: "pick" });
   for (const k of found) {
     const b = el("button", {}, el("b", { textContent: k }), " " + (CAT.get(k)[0].title || "").slice(0, 70));
@@ -189,7 +189,7 @@ function onRead(raw) {
   if (CODE_RE.test(v)) { q.value = v; stopCam(); run(); return true; }
   if (v && v !== lastOther) {
     lastOther = v;
-    scanmsg.textContent = (wrongLabel(v) || "Read " + v.slice(0, 30) + ". That isn't a Garvee sticker code.") + " Still scanning.";
+    scanmsg.textContent = (wrongLabel(v) || "Read " + v.slice(0, 30) + ". That isn't a Garvee SKU NO.") + " Still scanning.";
   }
   return false;
 }
