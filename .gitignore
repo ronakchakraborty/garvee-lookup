@@ -2,3 +2,6 @@ pull-done.txt
 no-code-products.txt
 __pycache__/
 icon-preview.png
+details-cache.jsonl
+pull-full.log
+pull-full.err
