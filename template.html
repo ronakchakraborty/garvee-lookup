@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>Garvee Lookup</title>
+<title>Supplier Box Lookup</title>
 <style>
 :root{--bg:#fbfbf8;--card:#fff;--text:#111;--muted:#5b5c66;--line:#dcdce0;--accent:#c8006e;--go:#255137;--warn:#7d0101;--warnbg:#fbe3ef}
 @media (prefers-color-scheme:dark){:root{--bg:#131316;--card:#1d1d21;--text:#fff;--muted:#a0a0ab;--line:#3f3f46;--accent:#fc66b9;--go:#b9cf3e;--warn:#ffd0e6;--warnbg:#4a1230}}
@@ -25,6 +25,7 @@ button.second,a.btn.second{background:var(--card);color:var(--text);border:2px s
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;display:grid;gap:12px}
 .card img{width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#fff}
 .code{font-family:ui-monospace,Consolas,monospace;color:var(--accent);font-weight:700}
+.src{display:inline-block;font-size:13px;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 7px;margin-right:8px;font-family:system-ui,sans-serif}
 .title{font-size:18px;font-weight:600}
 .msg{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:14px;margin-top:14px;font-weight:600}
 .pick{display:grid;gap:8px;margin-top:14px}
@@ -40,22 +41,25 @@ video{width:100%;max-height:42vh;object-fit:cover;border-radius:12px;margin-top:
 </head>
 <body>
 <main>
-  <h1>Garvee Lookup</h1>
-  <p class="hint">Scan or type the <b>SKU NO.</b> printed on the box, like <span class="code">PHK_35HUBVU7</span>. The last 4 or 5 characters are enough.</p>
+  <h1>Garvee &amp; Costway Lookup</h1>
+  <p class="hint">Scan or type the code printed on the box. Garvee: the <b>SKU NO.</b>, like <span class="code">PHK_35HUBVU7</span>. Costway: the model number, like <span class="code">CB10371DK</span>. The last 4 or 5 characters are enough.</p>
   <div class="row">
-    <input id="q" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" placeholder="SKU NO." aria-label="SKU number from the box">
+    <input id="q" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" placeholder="SKU NO. or model number" aria-label="Code from the box">
     <button class="cam" id="cam" hidden aria-label="Scan barcode with camera"></button>
   </div>
   <p class="scanmsg" id="scanmsg" hidden role="status"></p>
   <video id="video" hidden playsinline muted></video>
   <div id="out"><p class="hint" style="margin-top:14px">Loading catalog…</p></div>
-  <p class="foot">__COUNT__ Garvee codes · catalog pulled __DATE__ · Garvee's price and photos are theirs, not Amazon's</p>
+  <p class="foot">__COUNT_G__ Garvee codes · __COUNT_C__ Costway model numbers · built __DATE__ · photos and titles are the suppliers', not Amazon's</p>
 </main>
 
 <script>
-/* Data: gzip + base64 of lines "CODE<TAB>title<TAB>image<TAB>handle". Built by build.py. */
+/* Data: gzip + base64 of lines "SOURCE<TAB>CODE<TAB>title<TAB>image<TAB>link". Built by build.py.
+   SOURCE is G (Garvee: link is the product handle) or C (Costway: link is the page path, blank when
+   Costway no longer lists it). */
 const DATA_B64 = "__DATA__";
-const IMG_PREFIX = "__IMG_PREFIX__";
+const IMG_PREFIX = { G: "__IMG_PREFIX_G__", C: "__IMG_PREFIX_C__" };
+const SUPPLIER = { G: "Garvee", C: "Costway" };
 const CODE_RE = /^P[A-Z]{2}_[0-9A-Z]{6,9}/;
 let CAT = null, KEYS = [];
 
@@ -68,9 +72,9 @@ async function load() {
   CAT = new Map();
   for (const line of text.split("\n")) {
     if (!line) continue;
-    const [code, title, img, handle] = line.split("\t");
+    const [src, code, title, img, link] = line.split("\t");
     if (!CAT.has(code)) CAT.set(code, []);
-    CAT.get(code).push({ title, img: img ? (img.startsWith("http") ? img : IMG_PREFIX + img) : "", handle });
+    CAT.get(code).push({ src, title, img: img ? (img.startsWith("http") ? img : IMG_PREFIX[src] + img) : "", link });
   }
   KEYS = [...CAT.keys()];
   if (!scanning()) out.textContent = "";      // keep the camera prompt if a scan is under way
@@ -80,6 +84,7 @@ async function load() {
 /* Turn whatever was scanned or typed into a clean value. */
 function clean(v) {
   v = (v || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (CAT && CAT.has(v)) return v;                           // a Costway model number as is
   const m = v.match(/^(P[A-Z]{2})[-_ ]?([0-9A-Z]{6,9})/);   // PHK35HUBVU7 or PHK-35HUBVU7 -> PHK_35HUBVU7
   if (m && !/^PO\d/.test(v)) return m[1] + "_" + m[2] + v.slice(m[0].length);
   return v;
@@ -87,10 +92,11 @@ function clean(v) {
 
 /* Say what a wrong label is, so the processor knows to look for the other sticker. */
 function wrongLabel(v) {
-  if (/^1Z[0-9A-Z]{10,}/.test(v)) return "That's the UPS label. Look for the SKU NO. on the box. It starts with P.";
+  const LOOK = " Look for the code printed on the box: the SKU NO. on Garvee boxes, the model number on Costway boxes.";
+  if (/^1Z[0-9A-Z]{10,}/.test(v)) return "That's the UPS label." + LOOK;
   if (/^PO\d{6,}/.test(v)) return "That's the PO number. The SKU NO. is the other barcode on the same white label.";
-  if (/^420\d{5}/.test(v) || /^\d{15,}$/.test(v) || v.startsWith("[)>")) return "That's a shipping label. Look for the SKU NO. on the box. It starts with P.";
-  if (/^BW-?\d/.test(v)) return "That's our pallet label. Look for the SKU NO. on the box. It starts with P.";
+  if (/^420\d{5}/.test(v) || /^\d{15,}$/.test(v) || v.startsWith("[)>")) return "That's a shipping label." + LOOK;
+  if (/^BW-?\d/.test(v)) return "That's our pallet label." + LOOK;
   return "";
 }
 
@@ -102,26 +108,35 @@ function el(tag, props, ...kids) {
 function link(text, href, cls) { return el("a", { className: "btn " + cls, href, target: "_blank", rel: "noopener", textContent: text }); }
 const amazon = s => "https://www.amazon.com/s?k=" + encodeURIComponent(s);
 const garveeSearch = s => "https://www.garvee.com/search?q=" + encodeURIComponent(s);
+const pageLink = p => !p.link ? "" : p.src === "G" ? "https://www.garvee.com/products/" + p.link : "https://www.costway.com/" + p.link + ".html";
+/* Smaller photos: Shopify resizes on request; Costway keeps a 360px copy under a fixed cache path. */
+const COSTWAY_SMALL = "/catalog/product/cache/0/small_image/360x/9df78eab33525d08d6e5fb8d27136e95/";
+const photo = p => p.src === "G" ? p.img + "?width=600" : p.img.replace("/catalog/product/", COSTWAY_SMALL);
 /* Amazon search works better on a shorter query than Garvee's full title. */
 const shortTitle = t => t.split(/\s+/).slice(0, 12).join(" ");
 
 function showProduct(code, p) {
   const card = el("div", { className: "card" });
-  if (p.img) card.append(el("img", { src: p.img + "?width=600", alt: "", referrerPolicy: "no-referrer" }));
-  card.append(el("div", { className: "code", textContent: code }));
+  if (p.img) {
+    const img = el("img", { src: photo(p), alt: "", referrerPolicy: "no-referrer" });
+    img.onerror = () => { if (img.src !== p.img) img.src = p.img; };   // fall back to the full-size photo
+    card.append(img);
+  }
+  card.append(el("div", { className: "code" }, el("span", { className: "src", textContent: SUPPLIER[p.src] }), code));
   card.append(el("div", { className: "title", textContent: p.title || "(no title)" }));
   card.append(link("Search Amazon for this", amazon(shortTitle(p.title)), "primary"));
   const copy = el("button", { className: "second", textContent: "Copy title" });
   copy.onclick = async () => { try { await navigator.clipboard.writeText(p.title); copy.textContent = "Copied"; } catch { copy.textContent = "Couldn't copy"; } };
   card.append(copy);
-  card.append(link("Open on garvee.com", "https://www.garvee.com/products/" + p.handle, "second"));
+  if (p.link) card.append(link("Open on " + SUPPLIER[p.src].toLowerCase() + ".com", pageLink(p), "second"));
+  else if (p.src === "C") card.append(el("p", { className: "hint", style: "margin:0", textContent: "Costway no longer sells this, so there's no photo. The title is from Costway's product list." }));
   out.append(card);
 }
 
 function showMissing(v, why) {
   out.append(el("div", { className: "msg", textContent: why }));
   const card = el("div", { className: "card" });
-  card.append(link("Search garvee.com for " + v, garveeSearch(v), "second"));
+  if (CODE_RE.test(v)) card.append(link("Search garvee.com for " + v, garveeSearch(v), "second"));
   card.append(link("Search Amazon for " + v, amazon(v), "second"));
   out.append(card);
 }
@@ -134,6 +149,7 @@ function run() {
   const wrong = wrongLabel(v);
   if (wrong) { out.append(el("div", { className: "msg", textContent: wrong })); return; }
 
+  if (CAT.has(v)) { CAT.get(v).forEach(p => showProduct(v, p)); return; }   // exact code, either supplier
   const m = v.match(CODE_RE);
   if (m) {                                   // full code, maybe with a _A / _B variant suffix
     const hits = CAT.get(m[0]);
@@ -144,12 +160,14 @@ function run() {
   if (v.length < 4) { out.append(el("p", { className: "hint", textContent: "Keep typing: at least 4 characters." })); return; }
 
   const tail = KEYS.filter(k => k.endsWith(v));              // "BVU7" -> PHK_35HUBVU7
-  const found = (tail.length ? tail : KEYS.filter(k => k.includes(v))).slice(0, 8);
+  const start = tail.length ? [] : KEYS.filter(k => k.startsWith(v));   // "CB10371" -> CB10371DK, CB10371WH
+  const found = (tail.length ? tail : start.length ? start : KEYS.filter(k => k.includes(v))).slice(0, 8);
   if (found.length === 1) { CAT.get(found[0]).forEach(p => showProduct(found[0], p)); return; }
-  if (!found.length) { showMissing(v, "No SKU NO. matches " + v + "."); return; }
+  if (!found.length) { showMissing(v, "No Garvee or Costway code matches " + v + "."); return; }
   const pick = el("div", { className: "pick" });
   for (const k of found) {
-    const b = el("button", {}, el("b", { textContent: k }), " " + (CAT.get(k)[0].title || "").slice(0, 70));
+    const p0 = CAT.get(k)[0];
+    const b = el("button", {}, el("b", { textContent: k }), " " + SUPPLIER[p0.src] + ": " + (p0.title || "").slice(0, 70));
     b.onclick = () => { q.value = k; run(); };
     pick.append(b);
   }
@@ -186,10 +204,10 @@ function say(text) { out.textContent = ""; out.append(el("div", { className: "ms
 /* A barcode was read. A sticker code ends the scan. Anything else says what it is and scanning carries on. */
 function onRead(raw) {
   const v = clean(raw);
-  if (CODE_RE.test(v)) { q.value = v; stopCam(); run(); return true; }
+  if (CODE_RE.test(v) || (CAT && CAT.has(v))) { q.value = v; stopCam(); run(); return true; }
   if (v && v !== lastOther) {
     lastOther = v;
-    scanmsg.textContent = (wrongLabel(v) || "Read " + v.slice(0, 30) + ". That isn't a Garvee SKU NO.") + " Still scanning.";
+    scanmsg.textContent = (wrongLabel(v) || "Read " + v.slice(0, 30) + ". That isn't a Garvee or Costway code.") + " Still scanning.";
   }
   return false;
 }
